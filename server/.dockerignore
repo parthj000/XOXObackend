@@ -1,0 +1,24 @@
+# Ignore version control directories
+.git
+.svn
+
+# Ignore development/cache files
+__pycache__
+*.pyc
+*.log
+.cache
+.pytest_cache
+
+# Ignore dependency directories (often installed within the container instead)
+node_modules
+**/node_modules
+
+# Ignore sensitive or temporary files
+.env
+*/temp*
+
+# Include a specific file that was previously excluded by a pattern
+!README.md
+
+
+backend
