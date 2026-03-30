@@ -59,7 +59,14 @@ __export(createMatchRPC_exports, {
 module.exports = __toCommonJS(createMatchRPC_exports);
 function createMatchRPC(context, logger, nk, payload) {
     logger.debug("CreateMatchRPC invoked...");
-    var matchId = nk.matchCreate("tic_tac_toe");
+    var data = JSON.parse(payload);
+    var mode = data === null || data === void 0 ? void 0 : data.mode;
+    if (mode !== "Interval") {
+        mode = "Classic";
+    }
+    var matchId = nk.matchCreate("tic_tac_toe", {
+        mode: mode
+    });
     logger.info(matchId, " -------------------------------------------------");
     return JSON.stringify({
         match_id: String(matchId)

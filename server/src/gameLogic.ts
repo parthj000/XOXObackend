@@ -32,11 +32,13 @@ export function checkGameState(board: Board[]): {
     return {
       status: "draw",
       winner: null,
+      winPOS: [],
     };
   }
 
   return {
     status: "playing",
     winner: null,
+    winPOS: [],
   };
 }

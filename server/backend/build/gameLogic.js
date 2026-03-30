@@ -182,12 +182,14 @@ function checkGameState(board) {
     if (isDraw) {
         return {
             status: "draw",
-            winner: null
+            winner: null,
+            winPOS: []
         };
     }
     return {
         status: "playing",
-        winner: null
+        winner: null,
+        winPOS: []
     };
 }
 // Annotate the CommonJS export names for ESM import in node:

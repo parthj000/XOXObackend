@@ -155,6 +155,43 @@ __export(createMatch_exports, {
     }
 });
 module.exports = __toCommonJS(createMatch_exports);
+// src/matchJoin.ts
+function matchJoinAttempt(ctx, logger, nk, dispatcher, tick, state, presence) {
+    var players = state.players;
+    var initial = "X";
+    var p = players.find(function(p2) {
+        return p2.userId === ctx.userId;
+    });
+    if (p) {
+        return {
+            state: state,
+            accept: true
+        };
+    }
+    logger.info("%v", state.players);
+    if (players.length < 2) {
+        players[0] && players[0].piece === "X" ? initial = "O" : null;
+        state.players.push({
+            userId: ctx.userId,
+            piece: initial
+        });
+        return {
+            state: state,
+            accept: true
+        };
+    } else {
+        return {
+            state: state,
+            accept: false,
+            rejectMessage: "Full Room"
+        };
+    }
+}
+function matchJoin(ctx, logger, nk, dispatcher, tick, state, presences) {
+    return {
+        state: state
+    };
+}
 // src/gameLogic.ts
 function checkGameState(board) {
     var winPatterns = [
@@ -235,13 +272,279 @@ function checkGameState(board) {
     if (isDraw) {
         return {
             status: "draw",
-            winner: null
+            winner: null,
+            winPOS: []
         };
     }
     return {
         status: "playing",
-        winner: null
+        winner: null,
+        winPOS: []
     };
+}
+// src/matchLoop.ts
+var MAX_MOVE_TIME = 60 * 1e3;
+function matchLoop(ctx, logger, nk, dispatcher, tick, state, messages) {
+    if (state.players.length === 2 && state.startTime === 0) {
+        var now = Date.now();
+        state.startTime = now;
+        dispatcher.broadcastMessage(4, JSON.stringify(_object_spread_props(_object_spread({}, state), {
+            message: "START"
+        })));
+        if (state.mode === "Interval") {
+            state.turnStartTimestamp = Date.now();
+            dispatcher.broadcastMessage(6, JSON.stringify({
+                turn: state.turn,
+                max_time: state.turnStartTimestamp + MAX_MOVE_TIME,
+                server_time: now
+            }));
+        }
+    }
+    if (state.mode === "Interval") {
+        var now1 = Date.now();
+        if (now1 - (state === null || state === void 0 ? void 0 : state.turnStartTimestamp) >= MAX_MOVE_TIME) {
+            state.turn === "X" ? state.turn = "O" : state.turn = "X";
+            state.turnStartTimestamp = now1;
+            dispatcher.broadcastMessage(6, JSON.stringify({
+                turn: state.turn,
+                max_time: state.turnStartTimestamp + MAX_MOVE_TIME,
+                server_time: now1
+            }));
+        }
+    }
+    var _iteratorNormalCompletion = true, _didIteratorError = false, _iteratorError = undefined;
+    try {
+        var _loop = function() {
+            var msg = _step.value;
+            if (msg.opCode !== 1) return {
+                v: void void 0
+            };
+            try {
+                if (state.startTime === 0) {
+                    dispatcher.broadcastMessage(3, JSON.stringify({
+                        error: "Match not started yet."
+                    }));
+                    return {
+                        v: {
+                            state: state
+                        }
+                    };
+                }
+                var user = msg.sender;
+                var player = state.players.find(function(p) {
+                    return p.userId === user.userId;
+                });
+                logger.info("%v", player);
+                if (!player) {
+                    dispatcher.broadcastMessage(3, JSON.stringify({
+                        error: "You are an invader"
+                    }), [
+                        user
+                    ]);
+                    return {
+                        v: {
+                            state: state
+                        }
+                    };
+                }
+                if (state.turn !== player.piece) {
+                    dispatcher.broadcastMessage(3, JSON.stringify({
+                        error: "Not your turn bruski!"
+                    }), [
+                        user
+                    ]);
+                    return {
+                        v: {
+                            state: state
+                        }
+                    };
+                }
+                var data = new Uint8Array(msg.data);
+                var move = data[0];
+                if (move < 0 || move > 8) {
+                    throw new Error("Invalid move");
+                }
+                if (state.board[move] !== null) {
+                    dispatcher.broadcastMessage(3, JSON.stringify({
+                        error: "Position already satisfied"
+                    }), [
+                        user
+                    ]);
+                    return {
+                        v: {
+                            state: state
+                        }
+                    };
+                }
+                state.board[move] = player.piece;
+                state.turn === "X" ? state.turn = "O" : state.turn = "X";
+                var payload = checkGameState(state.board);
+                if (state.mode === "Interval") {
+                    state.turnStartTimestamp = Date.now();
+                }
+                dispatcher.broadcastMessage(2, JSON.stringify(_object_spread_props(_object_spread({}, payload), {
+                    board: state.board,
+                    turn: state.turn
+                })));
+                if (state.mode === "Interval") {
+                    var now = Date.now();
+                    state.turnStartTimestamp = now;
+                    dispatcher.broadcastMessage(6, JSON.stringify({
+                        turn: state.turn,
+                        max_time: state.turnStartTimestamp + MAX_MOVE_TIME,
+                        server_time: now
+                    }));
+                }
+                if (payload.status === "draw" || payload.status === "win") {
+                    dispatcher.broadcastMessage(5, JSON.stringify(_object_spread({}, payload)));
+                    saveMatchAndUpdateStats(nk, logger, state, payload);
+                    return {
+                        v: null
+                    };
+                }
+            } catch (err) {
+                dispatcher.broadcastMessage(3, JSON.stringify({
+                    error: "Invalid Move"
+                }));
+                logger.error("Invalid Move");
+            }
+        };
+        for(var _iterator = messages[Symbol.iterator](), _step; !(_iteratorNormalCompletion = (_step = _iterator.next()).done); _iteratorNormalCompletion = true){
+            var _ret = _loop();
+            if (_type_of(_ret) === "object") return _ret.v;
+        }
+    } catch (err) {
+        _didIteratorError = true;
+        _iteratorError = err;
+    } finally{
+        try {
+            if (!_iteratorNormalCompletion && _iterator.return != null) {
+                _iterator.return();
+            }
+        } finally{
+            if (_didIteratorError) {
+                throw _iteratorError;
+            }
+        }
+    }
+    return {
+        state: state
+    };
+}
+function saveMatchAndUpdateStats(nk, logger, state, payload) {
+    var matchId = state.matchId;
+    var players = state.players;
+    nk.storageWrite([
+        {
+            collection: "match_results",
+            key: matchId,
+            userId: players[0].userId,
+            value: {
+                players: players,
+                winner: payload.winner,
+                status: payload.status,
+                board: state.board,
+                timestamp: Date.now()
+            },
+            permissionRead: 2,
+            permissionWrite: 0
+        }
+    ]);
+    var reads = players.map(function(p) {
+        return {
+            collection: "user_stats",
+            key: p.userId,
+            userId: p.userId
+        };
+    });
+    var existing = nk.storageRead(reads);
+    var statsMap = {};
+    for(var i = 0; i < players.length; i++){
+        var userId = players[i].userId;
+        var record = existing[i];
+        statsMap[userId] = (record === null || record === void 0 ? void 0 : record.value) || {
+            userId: userId,
+            wins: [],
+            losses: [],
+            draws: []
+        };
+    }
+    players.forEach(function(player) {
+        var userId = player.userId;
+        var stats = statsMap[userId];
+        if (payload.status === "draw") {
+            if (!stats.draws.includes(matchId)) stats.draws.push(matchId);
+        } else if (payload.status === "win") {
+            if (player.piece === payload.winner) {
+                if (!stats.wins.includes(matchId)) stats.wins.push(matchId);
+            } else {
+                if (!stats.losses.includes(matchId)) stats.losses.push(matchId);
+            }
+        }
+    });
+    var writes = players.map(function(p) {
+        return {
+            collection: "user_stats",
+            key: p.userId,
+            userId: p.userId,
+            value: statsMap[p.userId],
+            permissionRead: 2,
+            permissionWrite: 0
+        };
+    });
+    nk.storageWrite(writes);
+    logger.info("Match + user stats updated");
+}
+// src/matchTerminate.ts
+function matchLeave(ctx, logger, nk, dispatcher, tick, state, presences) {
+    var leftPlayers = state.players.filter(function(p) {
+        return presences.find(function(left) {
+            return left.userId === p.userId;
+        });
+    });
+    if (leftPlayers.length > 0) {
+        logger.info("Player left, aborting match");
+        var remainingPlayer = state.players.find(function(p) {
+            return !leftPlayers.some(function(lp) {
+                return lp.userId === p.userId;
+            });
+        });
+        dispatcher.broadcastMessage(4, JSON.stringify({
+            status: "aborted",
+            reason: "Player disconnected",
+            winner: (remainingPlayer === null || remainingPlayer === void 0 ? void 0 : remainingPlayer.piece) || null
+        }));
+        if (remainingPlayer) {
+            nk.storageWrite([
+                {
+                    collection: "match_results",
+                    key: state.matchId,
+                    userId: remainingPlayer.userId,
+                    value: {
+                        players: state.players,
+                        winner: remainingPlayer.piece,
+                        status: "aborted",
+                        board: state.board,
+                        timestamp: Date.now()
+                    },
+                    permissionRead: 2,
+                    permissionWrite: 0
+                }
+            ]);
+        }
+        return null;
+    }
+    return {
+        state: state
+    };
+}
+function matchTerminate(ctx, logger, nk, dispatcher, tick, state, graceSeconds) {
+    dispatcher.broadcastMessage(4, JSON.stringify({
+        status: "terminated",
+        reason: "Server shutting down",
+        grace: graceSeconds
+    }));
+    return null;
 }
 // src/createMatch.ts
 var arr = {
@@ -259,153 +562,14 @@ function matchInit(ctx, logger, nk, params) {
         matchId: ctx.matchId,
         players: [],
         turn: "X",
-        board: Array(9).fill(null)
+        board: Array(9).fill(null),
+        startTime: 0,
+        mode: params.mode
     };
     return {
         state: initialGameState,
         tickRate: 10,
         label: "test"
-    };
-}
-function matchJoinAttempt(ctx, logger, nk, dispatcher, tick, state, presence) {
-    var players = state.players;
-    var initial = "X";
-    var p = players.find(function(p2) {
-        return p2.userId === ctx.userId;
-    });
-    if (p) {
-        return {
-            state: state,
-            accept: true
-        };
-    }
-    logger.info("%v", state.players);
-    if (players.length <= 2) {
-        players[0] && players[0].piece === "X" ? initial = "O" : null;
-        state.players.push({
-            userId: ctx.userId,
-            piece: initial
-        });
-        return {
-            state: state,
-            accept: true
-        };
-    } else {
-        return {
-            state: state,
-            accept: false,
-            rejectMessage: "Full Message"
-        };
-    }
-}
-function matchJoin(ctx, logger, nk, dispatcher, tick, state, presences) {
-    return {
-        state: state
-    };
-}
-function matchLeave(ctx, logger, nk, dispatcher, tick, state, presences) {
-    presences.forEach(function(p) {
-        logger.info("Player left: %s", p.userId);
-        state.players = state.players.filter(function(id) {
-            return id !== p.userId;
-        });
-    });
-    return {
-        state: state
-    };
-}
-function matchLoop(ctx, logger, nk, dispatcher, tick, state, messages) {
-    messages.forEach(function(msg) {
-        if (msg.opCode !== 1) return;
-        logger.info("%v", state.players);
-        try {
-            if (state.players.length !== 2) {
-                dispatcher.broadcastMessage(0, JSON.stringify({
-                    error: "Match not started yet!"
-                }));
-                return {
-                    state: state
-                };
-            }
-            var user = msg.sender;
-            var player = state.players.find(function(p) {
-                return p.userId === user.userId;
-            });
-            logger.info("%v", player);
-            if (!player) {
-                dispatcher.broadcastMessage(0, JSON.stringify({
-                    error: "You are an invader"
-                }), [
-                    user
-                ]);
-                return {
-                    state: state
-                };
-            }
-            if (state.turn !== player.piece) {
-                dispatcher.broadcastMessage(0, JSON.stringify({
-                    error: "Not your turn bruski!"
-                }), [
-                    user
-                ]);
-                return {
-                    state: state
-                };
-            }
-            var data = new Uint8Array(msg.data);
-            var move = data[0];
-            if (move < 0 || move > 8) {
-                throw new Error("Invalid move");
-            }
-            if (state.board[move] !== null) {
-                dispatcher.broadcastMessage(0, JSON.stringify({
-                    error: "Position already satisfied"
-                }));
-                return {
-                    state: state
-                };
-            }
-            state.board[move] = player.piece;
-            state.turn === "X" ? state.turn = "O" : state.turn = "X";
-            var payload = checkGameState(state.board);
-            dispatcher.broadcastMessage(0, JSON.stringify(_object_spread_props(_object_spread({}, payload), {
-                board: state.board,
-                turn: state.turn
-            })));
-            if (payload.status === "draw" || payload.status === "win") {
-                nk.storageWrite([
-                    {
-                        collection: "match_results",
-                        key: state.matchId,
-                        userId: state.players[0].userId,
-                        // owner (any one)
-                        value: {
-                            players: state.players,
-                            winner: payload.winner,
-                            status: payload.status,
-                            board: state.board,
-                            timestamp: Date.now()
-                        },
-                        permissionRead: 2,
-                        permissionWrite: 0
-                    }
-                ]);
-            }
-        } catch (err) {
-            dispatcher.broadcastMessage(0, JSON.stringify({
-                error: "Invalid Move"
-            }));
-            logger.error("Invalid Move");
-        }
-    });
-    return {
-        state: state
-    };
-}
-function matchTerminate(ctx, logger, nk, dispatcher, tick, state, graceSeconds) {
-    logger.info("Match terminating");
-    return {
-        state: state
     };
 }
 function matchSignal(ctx, logger, nk, dispatcher, tick, state, data) {
