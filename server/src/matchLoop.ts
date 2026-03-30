@@ -1,4 +1,5 @@
 import { checkGameState } from "./gameLogic";
+import { saveMatchAndUpdateStats } from "./saveMatchAndUpdateStats";
 import { Player, State } from "./types";
 const MAX_MOVE_TIME = 60 * 1000;
 
@@ -21,7 +22,6 @@ export default function matchLoop(
     );
 
     // on first start the timestamp also needs to be started right
-    //
     if (state.mode === "Interval") {
       state.turnStartTimestamp = Date.now();
       dispatcher.broadcastMessage(
@@ -135,7 +135,10 @@ export default function matchLoop(
       }
 
       if (payload.status === "draw" || payload.status === "win") {
-        dispatcher.broadcastMessage(5, JSON.stringify({ ...payload }));
+        dispatcher.broadcastMessage(
+          5,
+          JSON.stringify({ ...payload, players: state.players }),
+        );
         saveMatchAndUpdateStats(nk, logger, state, payload);
         return null;
       }
@@ -146,81 +149,4 @@ export default function matchLoop(
   }
 
   return { state };
-}
-
-function saveMatchAndUpdateStats(
-  nk: nkruntime.Nakama,
-  logger: nkruntime.Logger,
-  state: State,
-  payload: any,
-) {
-  const matchId = state.matchId;
-  const players = state.players;
-
-  nk.storageWrite([
-    {
-      collection: "match_results",
-      key: matchId,
-      userId: players[0].userId,
-      value: {
-        players,
-        winner: payload.winner,
-        status: payload.status,
-        board: state.board,
-        timestamp: Date.now(),
-      },
-      permissionRead: 2,
-      permissionWrite: 0,
-    },
-  ]);
-
-  const reads = players.map((p) => ({
-    collection: "user_stats",
-    key: p.userId,
-    userId: p.userId,
-  }));
-
-  const existing = nk.storageRead(reads);
-
-  const statsMap: Record<string, any> = {};
-
-  for (let i = 0; i < players.length; i++) {
-    const userId = players[i].userId;
-    const record = existing[i];
-
-    statsMap[userId] = record?.value || {
-      userId,
-      wins: [],
-      losses: [],
-      draws: [],
-    };
-  }
-
-  players.forEach((player) => {
-    const userId = player.userId;
-    const stats = statsMap[userId];
-
-    if (payload.status === "draw") {
-      if (!stats.draws.includes(matchId)) stats.draws.push(matchId);
-    } else if (payload.status === "win") {
-      if (player.piece === payload.winner) {
-        if (!stats.wins.includes(matchId)) stats.wins.push(matchId);
-      } else {
-        if (!stats.losses.includes(matchId)) stats.losses.push(matchId);
-      }
-    }
-  });
-
-  const writes = players.map((p) => ({
-    collection: "user_stats",
-    key: p.userId,
-    userId: p.userId,
-    value: statsMap[p.userId],
-    permissionRead: 2,
-    permissionWrite: 0,
-  }));
-
-  nk.storageWrite(writes);
-
-  logger.info("Match + user stats updated");
 }

@@ -58,7 +58,10 @@ __export(autoMatchMaker_exports, {
 });
 module.exports = __toCommonJS(autoMatchMaker_exports);
 function autoMatch(ctx, logger, nk, matches) {
-    var matchId = nk.matchCreate("tic_tac_toe");
+    var mode = matches[0].properties.mode;
+    var matchId = nk.matchCreate("tic_tac_toe", {
+        mode: mode
+    });
     return matchId;
 }
 var autoMatchMaker_default = autoMatch;

@@ -282,6 +282,71 @@ function checkGameState(board) {
         winPOS: []
     };
 }
+// src/saveMatchAndUpdateStats.ts
+function saveMatchAndUpdateStats(nk, logger, state, payload) {
+    var matchId = state.matchId;
+    var players = state.players;
+    nk.storageWrite([
+        {
+            collection: "match_results",
+            key: matchId,
+            userId: players[0].userId,
+            value: {
+                players: players,
+                winner: payload.winner,
+                status: payload.status,
+                board: state.board,
+                timestamp: Date.now()
+            },
+            permissionRead: 2,
+            permissionWrite: 0
+        }
+    ]);
+    var reads = players.map(function(p) {
+        return {
+            collection: "user_stats",
+            key: p.userId,
+            userId: p.userId
+        };
+    });
+    var existing = nk.storageRead(reads);
+    var statsMap = {};
+    for(var i = 0; i < players.length; i++){
+        var userId = players[i].userId;
+        var record = existing[i];
+        statsMap[userId] = (record === null || record === void 0 ? void 0 : record.value) || {
+            userId: userId,
+            wins: [],
+            losses: [],
+            draws: []
+        };
+    }
+    players.forEach(function(player) {
+        var userId = player.userId;
+        var stats = statsMap[userId];
+        if (payload.status === "draw") {
+            if (!stats.draws.includes(matchId)) stats.draws.push(matchId);
+        } else if (payload.status === "win") {
+            if (player.piece === payload.winner) {
+                if (!stats.wins.includes(matchId)) stats.wins.push(matchId);
+            } else {
+                if (!stats.losses.includes(matchId)) stats.losses.push(matchId);
+            }
+        }
+    });
+    var writes = players.map(function(p) {
+        return {
+            collection: "user_stats",
+            key: p.userId,
+            userId: p.userId,
+            value: statsMap[p.userId],
+            permissionRead: 2,
+            permissionWrite: 0
+        };
+    });
+    nk.storageWrite(writes);
+    logger.info("Match + user stats updated");
+}
 // src/matchLoop.ts
 var MAX_MOVE_TIME = 60 * 1e3;
 function matchLoop(ctx, logger, nk, dispatcher, tick, state, messages) {
@@ -396,7 +461,9 @@ function matchLoop(ctx, logger, nk, dispatcher, tick, state, messages) {
                     }));
                 }
                 if (payload.status === "draw" || payload.status === "win") {
-                    dispatcher.broadcastMessage(5, JSON.stringify(_object_spread({}, payload)));
+                    dispatcher.broadcastMessage(5, JSON.stringify(_object_spread_props(_object_spread({}, payload), {
+                        players: state.players
+                    })));
                     saveMatchAndUpdateStats(nk, logger, state, payload);
                     return {
                         v: null
@@ -430,70 +497,6 @@ function matchLoop(ctx, logger, nk, dispatcher, tick, state, messages) {
     return {
         state: state
     };
-}
-function saveMatchAndUpdateStats(nk, logger, state, payload) {
-    var matchId = state.matchId;
-    var players = state.players;
-    nk.storageWrite([
-        {
-            collection: "match_results",
-            key: matchId,
-            userId: players[0].userId,
-            value: {
-                players: players,
-                winner: payload.winner,
-                status: payload.status,
-                board: state.board,
-                timestamp: Date.now()
-            },
-            permissionRead: 2,
-            permissionWrite: 0
-        }
-    ]);
-    var reads = players.map(function(p) {
-        return {
-            collection: "user_stats",
-            key: p.userId,
-            userId: p.userId
-        };
-    });
-    var existing = nk.storageRead(reads);
-    var statsMap = {};
-    for(var i = 0; i < players.length; i++){
-        var userId = players[i].userId;
-        var record = existing[i];
-        statsMap[userId] = (record === null || record === void 0 ? void 0 : record.value) || {
-            userId: userId,
-            wins: [],
-            losses: [],
-            draws: []
-        };
-    }
-    players.forEach(function(player) {
-        var userId = player.userId;
-        var stats = statsMap[userId];
-        if (payload.status === "draw") {
-            if (!stats.draws.includes(matchId)) stats.draws.push(matchId);
-        } else if (payload.status === "win") {
-            if (player.piece === payload.winner) {
-                if (!stats.wins.includes(matchId)) stats.wins.push(matchId);
-            } else {
-                if (!stats.losses.includes(matchId)) stats.losses.push(matchId);
-            }
-        }
-    });
-    var writes = players.map(function(p) {
-        return {
-            collection: "user_stats",
-            key: p.userId,
-            userId: p.userId,
-            value: statsMap[p.userId],
-            permissionRead: 2,
-            permissionWrite: 0
-        };
-    });
-    nk.storageWrite(writes);
-    logger.info("Match + user stats updated");
 }
 // src/matchTerminate.ts
 function matchLeave(ctx, logger, nk, dispatcher, tick, state, presences) {

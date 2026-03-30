@@ -6,6 +6,7 @@ import Join from "./Join";
 import toast from "react-hot-toast";
 import GameHeader from "./components/GameHeader";
 import Leaderboard from "./components/LeaderBoard";
+import Mode from "./components/Mode";
 
 const client = new Client("defaultkey", "127.0.0.1", "7350");
 
@@ -23,7 +24,7 @@ export default function Lila() {
   const [genState, setGenState] = useState<any>(null);
   const [leaderboard, setLeaderboard] = useState<any[]>([]);
   const [matchStarted, setMatchStarted] = useState(false);
-  const [mode, setMode] = useState("Interval");
+  const [mode, setMode] = useState("Classic");
 
   const [screen, setScreen] = useState<"home" | "leaderboard" | "game">("home");
 
@@ -39,17 +40,50 @@ export default function Lila() {
         const dataRec = JSON.parse(new TextDecoder().decode(msg.data));
 
         if (msg.op_code === 2) {
+          // receive board states from backend
           setTurn(dataRec.turn);
           setGame(dataRec);
         } else if (msg.op_code === 3) {
+          // receive error states from backend
           toast(dataRec.error);
         } else if (msg.op_code === 4) {
-          toast(dataRec.status);
+          console.log("starting state", dataRec);
+          toast("Match Started...");
           setGenState(dataRec);
         } else if (msg.op_code === 5) {
-          toast(dataRec.status);
+          const { players, winner, status } = dataRec;
           setTimeData({});
+          if (status === "draw") {
+            toast("Game is a draw");
+            return;
+          }
+
+          if (status === "win") {
+            const player = players?.find(
+              (p: any) => p.userId === session.user_id,
+            );
+
+            if (!player) {
+              toast("Game finished");
+              return;
+            }
+
+            if (winner === player.piece) {
+              toast("You won 🎉");
+            } else {
+              toast("You lost 😢");
+            }
+
+            return;
+          }
+
+          if (status === "playing") {
+            toast("Match was aborted.");
+            return;
+          }
+          toast("Game ended");
         } else if (msg.op_code === 6) {
+          // receive timebased events for Interval mode
           setTimeData({
             maxTime: dataRec.max_time,
             serverTime: dataRec.server_time,
@@ -119,7 +153,9 @@ export default function Lila() {
   const joinAutoMatch = async () => {
     if (!socket) return;
     setModal({ open: true, type: "connecting" });
-    await socket.addMatchmaker("*", 2, 2);
+    await socket.addMatchmaker("*", 2, 2, {
+      mode,
+    });
   };
 
   return (
@@ -130,6 +166,7 @@ export default function Lila() {
         {/* HOME */}
         {screen === "home" && (
           <div className="space-y-4">
+            <Mode mode={mode} setMode={setMode} />
             <Join
               createMatch={createMatch}
               GameModal={GameModal}
@@ -167,7 +204,7 @@ export default function Lila() {
         {screen === "game" && matchStarted && (
           <div className="flex justify-center">
             <div className="bg-gray-900 p-3 rounded-xl">
-              {genState && (
+              {genState ? (
                 <GameHeader
                   players={genState?.players}
                   deadline={timeData?.maxTime}
@@ -176,6 +213,8 @@ export default function Lila() {
                   turn={turn}
                   userId={session.user_id}
                 />
+              ) : (
+                <p>Waiting for other players to join...</p>
               )}
 
               <Board
